@@ -48,6 +48,7 @@ pre,
   flex-direction: column;
   gap: 14px;
   min-height: 100vh;
+  min-width: 0;
 }
 
 .fb-topbar {
@@ -233,6 +234,7 @@ pre,
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .fb-lang-inspector {
@@ -262,6 +264,8 @@ pre,
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fb-screen-header {
@@ -297,6 +301,8 @@ pre,
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fb-panel-header {
@@ -691,6 +697,15 @@ pre,
   flex-wrap: wrap;
   font-size: 13px;
   color: #f8fafc;
+  min-width: 0;
+}
+
+.fb-command-line code,
+.fb-blocker-footer .fb-mono,
+.fb-screen-subtitle,
+.fb-audit-summary {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .fb-fp-tag {
@@ -991,6 +1006,8 @@ pre,
 /* VerdictMatrix */
 .fb-matrix-scroll {
   overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 
 .fb-matrix-table {
@@ -1251,6 +1268,30 @@ pre,
   text-align: center;
   color: var(--fb-muted);
   font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.fb-empty p,
+.fb-loading-state p {
+  margin: 0;
+}
+
+.fb-empty-title {
+  color: var(--fb-text);
+  font-weight: 650;
+}
+
+.fb-empty-error {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.fb-empty-actions {
+  justify-content: center;
 }
 
 .fb-footer {
@@ -1271,4 +1312,353 @@ pre,
 
 .fb-spin {
   animation: fbSpin 0.8s linear infinite;
+}
+
+/* Approval transitions, audit trail, judge tour */
+.fb-renderer-stage,
+.fb-lang-inspector,
+.fb-command-bar,
+.fb-prompt-form,
+.fb-prompt-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fb-prompt-input {
+  width: 100%;
+}
+
+.fb-prompt-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fb-warn);
+}
+
+.fb-status-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.fb-badge-denied {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+.fb-blocker-card {
+  position: relative;
+}
+
+.fb-blocker-card.is-approved,
+.fb-blocker-card.is-chosen {
+  border-color: rgba(52, 211, 153, 0.55);
+  box-shadow: inset 3px 0 0 #10b981;
+  animation: fbSettle 0.38s ease;
+}
+
+.fb-blocker-card.is-denied {
+  border-color: rgba(248, 113, 113, 0.55);
+  box-shadow: inset 3px 0 0 #f87171;
+  animation: fbSettle 0.38s ease;
+}
+
+.fb-blocker-card.is-resolving::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 20%, rgba(56, 189, 248, 0.16), transparent 80%);
+  background-size: 200% 100%;
+  animation: fbSheen 0.9s linear infinite;
+  pointer-events: none;
+}
+
+.fb-card-rail {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fb-card-rail li {
+  flex: 1;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fb-muted);
+  padding-bottom: 4px;
+  border-bottom: 2px solid rgba(148, 163, 184, 0.25);
+}
+
+.fb-card-rail li.is-current {
+  color: var(--fb-text);
+  border-bottom-color: var(--fb-accent);
+}
+
+.fb-card-rail li.is-done {
+  color: var(--fb-ok);
+  border-bottom-color: var(--fb-ok);
+}
+
+.fb-blocker-card.is-denied .fb-card-rail li.is-current {
+  color: var(--fb-danger);
+  border-bottom-color: var(--fb-danger);
+}
+
+.fb-resolving-note {
+  font-size: 12px;
+  color: var(--fb-accent);
+}
+
+.fb-decision-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--fb-ok-bg);
+  color: var(--fb-ok);
+}
+
+.fb-decision-banner.is-denied {
+  background: var(--fb-danger-bg);
+  color: #fca5a5;
+}
+
+.fb-decision-banner.is-settled {
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--fb-muted);
+}
+
+.fb-decision-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.fb-decision-copy strong {
+  font-size: 13px;
+  color: var(--fb-text);
+}
+
+.fb-stamp {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  padding: 4px 8px;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  transform: rotate(-6deg);
+  animation: fbStamp 0.35s ease;
+}
+
+.fb-stamp.is-approved,
+.fb-stamp.is-chosen {
+  color: var(--fb-ok);
+}
+
+.fb-stamp.is-denied {
+  color: var(--fb-danger);
+}
+
+.fb-decision-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.fb-decision-pill.is-allow {
+  background: var(--fb-ok-bg);
+  color: var(--fb-ok);
+}
+
+.fb-decision-pill.is-deny {
+  background: var(--fb-danger-bg);
+  color: #fca5a5;
+}
+
+.fb-decision-pill.is-choice {
+  background: var(--fb-accent-bg);
+  color: var(--fb-accent);
+}
+
+.fb-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--fb-border);
+}
+
+.fb-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fb-audit-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(8, 11, 18, 0.45);
+  border: 1px solid var(--fb-border);
+  font-size: 12px;
+}
+
+.fb-audit-item.is-allow { border-left: 3px solid var(--fb-ok); }
+.fb-audit-item.is-deny { border-left: 3px solid var(--fb-danger); }
+.fb-audit-item.is-choice { border-left: 3px solid var(--fb-accent); }
+.fb-audit-item.is-undone { opacity: 0.55; }
+
+.fb-audit-summary {
+  flex: 1;
+}
+
+.fb-audit-empty {
+  padding: 12px;
+}
+
+.fb-demo-tour {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.fb-demo-tour.is-live {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.fb-demo-tour-copy {
+  min-width: 0;
+}
+
+.fb-demo-cue,
+.fb-demo-watch {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.fb-demo-watch {
+  font-size: 12px;
+  color: var(--fb-muted);
+}
+
+.fb-demo-tour-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@keyframes fbSettle {
+  from { opacity: 0.45; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes fbStamp {
+  from { opacity: 0; transform: rotate(-12deg) scale(1.25); }
+  to { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+
+@keyframes fbSheen {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (max-width: 720px) {
+  .fb-app {
+    padding: 10px 12px 24px;
+  }
+
+  .fb-topbar,
+  .fb-footer,
+  .fb-demo-tour,
+  .fb-lease-row,
+  .fb-dispatch-row,
+  .fb-askall-bar,
+  .fb-inline-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fb-scenario-tabs {
+    grid-template-columns: 1fr;
+  }
+
+  .fb-topbar-controls,
+  .fb-demo-tour-actions,
+  .fb-dispatch-model,
+  .fb-dispatch-model .fb-select,
+  .fb-inline-form .fb-select,
+  .fb-inline-form .fb-input,
+  .fb-prompt-form {
+    width: 100%;
+  }
+
+  .fb-mode-pill,
+  .fb-sse-pill {
+    justify-content: center;
+  }
+
+  .fb-toast {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    max-width: none;
+  }
+
+  .fb-drawer,
+  .fb-drawer-wide {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .fb-lang-code {
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-blocker-card.is-approved,
+  .fb-blocker-card.is-denied,
+  .fb-blocker-card.is-chosen,
+  .fb-blocker-card.is-resolving::after,
+  .fb-stamp,
+  .fb-shake,
+  .fb-spin {
+    animation: none;
+  }
 }

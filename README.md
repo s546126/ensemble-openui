@@ -56,7 +56,10 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. Everything works immediately with zero API keys using sanitized synthetic fixtures (`*.example` domains, `synth-cred-*` refs), an in-browser JSON-RPC state machine, pseudo-SSE `agentsrc.updated` events, and token-by-token OpenUI Lang streaming.  
+Open `http://127.0.0.1:5173`. Everything works immediately with zero API keys using sanitized synthetic fixtures (`*.example` domains, `synth-cred-*` refs), an in-browser JSON-RPC state machine, pseudo-SSE `agentsrc.updated` events, and token-by-token OpenUI Lang streaming.
+
+The **Offline Judge Tour** sits under the scenario tabs: each step names what to watch for, **Next** walks S1 → S4, and **Replay** remounts the current screen. Approval cards animate from pending to an **Approved** / **Denied** stamp, and the decision trail under the queue can **Undo** a sandbox decision so the card returns to pending. Live hub receipts stay settled.
+
 To use your own OpenAI-compatible model for live OpenUI Lang generation, click **BYOK** in the top bar (stored strictly in `sessionStorage`, never persisted to disk).
 
 ### Mode 2: Local Live Hub (`personal-agent-club serve -demo`)
@@ -95,9 +98,11 @@ In live mode each card also offers **Probe TOCTOU (stale fp)**: it answers `deny
 
 ```bash
 npm run scan:secrets   # Privacy & secret deny-list scan (0 hits)
-npm test               # Vitest: whitelist, state machine, OpenUI Lang parser, PR #146 live wire contract
+npm run typecheck      # TypeScript project build
+npm run lint           # ESLint on src/
+npm test               # Vitest: whitelist, state machine, approval transitions, OpenUI components, PR #146 live wire contract
 npm run build          # TypeScript strict check + Vite production bundle
-npm run e2e            # Headless Chromium Playwright E2E across S1-S4 + screenshots in artifacts/
+npm run e2e            # Headless Chromium Playwright E2E across S1-S4, undo, tour, and viewport overflow
 ```
 
 ---

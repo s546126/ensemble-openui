@@ -296,7 +296,7 @@ export function createInitialDemoFleet(): DemoFleetSnapshot {
         toolCalls: ["go test ./..."],
         options: [
           { key: "A", label: "Run go test ./... now" },
-          { key: "B", label: "Run targeted ./internal/club/... only" },
+          { key: "B", label: "Run targeted ./club/... only" },
           { key: "C", label: "Skip tests and inspect diff" },
         ],
       },
@@ -400,7 +400,7 @@ export function createInitialDemoFleet(): DemoFleetSnapshot {
       command: "go test ./...",
       options: [
         { id: "option:1", label: "Run full go test ./..." },
-        { id: "option:2", label: "Run ./internal/club/... only" },
+        { id: "option:2", label: "Run ./club/... only" },
       ],
       cardFingerprint: "fp-safe-3a48b1",
       safeEligible: true,

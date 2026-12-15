@@ -1,6 +1,7 @@
 import { defineComponent } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { useFleetStore } from "../../store/fleetStore";
+import { activityForAccount } from "../approvalPhase";
 
 const FleetPulseSchema = z.object({
   accountIds: z.array(z.string()).optional(),
@@ -16,6 +17,7 @@ export const FleetPulseComponent = defineComponent({
     const focusedAccountId = useFleetStore((s) => s.focusedAccountId);
     const setFocusedAccountId = useFleetStore((s) => s.setFocusedAccountId);
     const leases = useFleetStore((s) => s.leases);
+    const sessions = useFleetStore((s) => s.sessions);
 
     const visible =
       props.accountIds && props.accountIds.length > 0
@@ -58,6 +60,7 @@ export const FleetPulseComponent = defineComponent({
               (l) => l.accountId === acc.id && l.active,
             ).length;
             const isFocused = focusedAccountId === acc.id;
+            const activity = activityForAccount(sessions, acc.id);
 
             return (
               <button
@@ -78,6 +81,21 @@ export const FleetPulseComponent = defineComponent({
 
                 <div className="fb-pulse-meta">
                   <span className="fb-mono">{acc.defaultModel}</span>
+                  {activity.waiting > 0 && (
+                    <span className="fb-status-pill fb-status-waiting" data-testid={`badge-waiting-${acc.id}`}>
+                      {activity.waiting} WAIT
+                    </span>
+                  )}
+                  {activity.running > 0 && (
+                    <span className="fb-status-pill fb-status-running" data-testid={`badge-running-${acc.id}`}>
+                      {activity.running} RUN
+                    </span>
+                  )}
+                  {activity.waiting === 0 && activity.running === 0 && (
+                    <span className="fb-status-pill fb-status-idle" data-testid={`badge-idle-${acc.id}`}>
+                      IDLE
+                    </span>
+                  )}
                   {acc.paused && <span className="fb-badge-warn">PAUSED</span>}
                   {activeLeases > 0 && (
                     <span className="fb-badge-lease">{activeLeases} LEASE</span>
@@ -101,6 +119,12 @@ export const FleetPulseComponent = defineComponent({
             );
           })}
         </div>
+        {visible.length === 0 && (
+          <div className="fb-empty" data-testid="fleet-pulse-empty">
+            <p className="fb-empty-title">No agents match this view.</p>
+            <p className="fb-subtle">The fleet has not reported any accounts yet.</p>
+          </div>
+        )}
       </div>
     );
   },

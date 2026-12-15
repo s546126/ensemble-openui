@@ -86,6 +86,14 @@ export const VerdictMatrixComponent = defineComponent({
           </span>
         </div>
 
+        {columns.length === 0 ? (
+          <div className="fb-empty" data-testid="verdict-empty">
+            <p className="fb-empty-title">No agents to compare yet.</p>
+            <p className="fb-subtle">
+              Replay the verdict scenario once those sessions are in the fleet.
+            </p>
+          </div>
+        ) : (
         <div className="fb-matrix-scroll">
           <table className="fb-matrix-table">
             <thead>
@@ -181,7 +189,9 @@ export const VerdictMatrixComponent = defineComponent({
             </tbody>
           </table>
         </div>
+        )}
 
+        {columns.length > 0 && (
         <div className="fb-askall-bar">
           <input
             type="text"
@@ -209,6 +219,7 @@ export const VerdictMatrixComponent = defineComponent({
             <MessageSquarePlus size={14} /> Ask All ({columns.length})
           </button>
         </div>
+        )}
       </div>
     );
   },

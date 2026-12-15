@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import {
+  buildApprovalEntry,
+  canUndoEntry,
+  type ApprovalAuditEntry,
+} from "../openui/approvalPhase";
 import { LiveBffTransport, probeLiveBffMode } from "../engine/liveTransport";
 import {
   normalizeAccounts,
@@ -47,6 +52,8 @@ export interface FleetStoreState {
   toctouShakeSessionKey: string | null;
   toast: ToastNotice | null;
   busyKeys: Record<string, boolean>;
+  /** Newest first. Local receipt of card decisions for the on-screen trail. */
+  approvalAudit: ApprovalAuditEntry[];
 
   // Internal handles
   _transport: FleetTransport | null;
@@ -63,6 +70,7 @@ export interface FleetStoreState {
   setFocusedAccountId: (accountId: string | null) => void;
   setPeekSessionKey: (sessionKey: string | null) => Promise<void>;
   clearToast: () => void;
+  undoApproval: (auditId: string) => Promise<void>;
 
   // Protocol-backed actions (ONLY invoked by user clicks / onAction)
   resolveAction: (
@@ -170,6 +178,31 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
     set({ toast: { id: ++toastSeq, tone, title, detail } });
   };
 
+  const rememberApproval = (
+    sessionKey: string,
+    decision: string,
+    undoable: boolean,
+    pending: PendingActionSnapshot | undefined,
+    summaryOverride?: string,
+  ) => {
+    const session = get().sessions.find((item) => item.sessionKey === sessionKey);
+    const account = session
+      ? get().accounts.find((item) => item.id === session.accountId)
+      : undefined;
+    const entry = buildApprovalEntry({
+      id: `audit-${++toastSeq}`,
+      sessionKey,
+      accountId: session?.accountId ?? "",
+      agentName: account?.name || session?.accountId || "Agent",
+      decision,
+      summary: summaryOverride || pending?.command || pending?.prompt || pending?.title || session?.title || decision,
+      fingerprint: pending?.cardFingerprint ?? "",
+      at: new Date().toISOString(),
+      undoable,
+    });
+    set((s) => ({ approvalAudit: [entry, ...s.approvalAudit].slice(0, 24) }));
+  };
+
   const withBusy = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
     set((s) => ({ busyKeys: { ...s.busyKeys, [key]: true } }));
     try {
@@ -240,6 +273,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
     toctouShakeSessionKey: null,
     toast: null,
     busyKeys: {},
+    approvalAudit: [],
     _transport: null,
     _offlineEngine: null,
     _unsubscribe: null,
@@ -265,6 +299,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
 
       set({
         mode,
+        approvalAudit: [],
         _transport: transport,
         _offlineEngine: mode === "offline" ? (transport as OfflineFleetEngine) : offlineEngine,
         _unsubscribe: unsub,
@@ -537,10 +572,42 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
 
     clearToast: () => set({ toast: null }),
 
+    undoApproval: async (auditId) => {
+      const entry = get().approvalAudit.find((item) => item.id === auditId);
+      if (!entry || entry.undone) {
+        pushToast("info", "Nothing to undo", "That decision is already settled.");
+        return;
+      }
+      if (get().mode !== "offline" || !entry.undoable) {
+        pushToast(
+          "info",
+          "Live decisions stay settled",
+          "This trail is a local receipt. The hub does not rewind a resolved card.",
+        );
+        return;
+      }
+      if (!canUndoEntry(get().approvalAudit, auditId)) {
+        pushToast("info", "Undo the latest decision first", `${entry.agentName} has a newer card decision.`);
+        return;
+      }
+      const engine = get()._offlineEngine;
+      if (!engine || !engine.undoLastResolution(entry.sessionKey)) {
+        pushToast("warning", "Card cannot be restored", "The session no longer matches that decision.");
+        return;
+      }
+      set((s) => ({
+        approvalAudit: s.approvalAudit.map((item) =>
+          item.id === auditId ? { ...item, undone: true } : item,
+        ),
+      }));
+      pushToast("success", "Decision undone", `${entry.agentName} is pending again.`);
+    },
+
     resolveAction: async (sessionKey, decision, cardFingerprint) => {
       const transport = get()._transport;
       if (!transport) return;
 
+      const pending = get().pendingActionsBySession[sessionKey];
       await withBusy(`resolve:${sessionKey}`, async () => {
         try {
           await transport.rpc("club.actions.resolve", {
@@ -548,9 +615,12 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
             decision,
             card_fingerprint: cardFingerprint,
           });
+          rememberApproval(sessionKey, decision, transport.mode === "offline", pending);
+          const headline =
+            decision === "deny" ? "Action denied" : decision === "allow" ? "Action approved" : "Choice recorded";
           pushToast(
             "success",
-            decision === "deny" ? "Action denied" : "Action resolved",
+            headline,
             `Sent '${decision}' with verified fingerprint ${cardFingerprint}`,
           );
         } catch (err) {
@@ -579,6 +649,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
       const transport = get()._transport;
       if (!transport) return;
 
+      const optionReply = text.match(/^([A-C])[：:\s]/i);
       await withBusy(`reply:${sessionKey}`, async () => {
         try {
           await transport.rpc("agentsrc.send", {
@@ -586,7 +657,16 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
             client_id: newClientId(),
             text,
           });
-          pushToast("success", "Instruction sent", text);
+          if (optionReply) {
+            rememberApproval(
+              sessionKey,
+              `option:${optionReply[1].toUpperCase()}`,
+              false,
+              undefined,
+              text,
+            );
+          }
+          pushToast("success", optionReply ? "Choice recorded" : "Instruction sent", text);
         } catch (err) {
           const { code, message } = extractErr(err);
           pushToast("error", `Send failed (${code})`, message);

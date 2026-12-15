@@ -62,6 +62,12 @@ export const QuotaGaugeComponent = defineComponent({
           </button>
         </div>
 
+        {buckets.length === 0 ? (
+          <div className="fb-empty" data-testid="quota-empty">
+            <p className="fb-empty-title">No quota buckets reported.</p>
+            <p className="fb-subtle">Sync the account once the hub publishes a window.</p>
+          </div>
+        ) : (
         <div className="fb-quota-list">
           {buckets.map((b) => {
             const ratio = b.limit > 0 ? Math.max(0, Math.min(1, b.remaining / b.limit)) : 0;
@@ -103,6 +109,7 @@ export const QuotaGaugeComponent = defineComponent({
             );
           })}
         </div>
+        )}
       </div>
     );
   },

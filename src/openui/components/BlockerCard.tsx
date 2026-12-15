@@ -1,8 +1,9 @@
 import { defineComponent, useTriggerAction } from "@openuidev/react-lang";
-import { AlertTriangle, CheckCircle2, Eye, KeyRound, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, KeyRound, RotateCcw, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { z } from "zod/v4";
 import { useFleetStore } from "../../store/fleetStore";
 import { buildCustomActionPlan } from "../actions";
+import { canUndoEntry, cardVisualPhase, decisionHeadline, latestAuditForSession } from "../approvalPhase";
 
 const BlockerCardSchema = z.object({
   sessionKey: z.string(),
@@ -43,8 +44,16 @@ export const BlockerCardComponent = defineComponent({
         Boolean(s.busyKeys[`reply:${props.sessionKey}`]) ||
         Boolean(s.busyKeys[`lease:${props.sessionKey}`]),
     );
+    const auditTrail = useFleetStore((s) => s.approvalAudit);
+    const undoApproval = useFleetStore((s) => s.undoApproval);
 
-    if (!session) return null;
+    if (!session) {
+      return (
+        <div className="fb-empty fb-empty-error" data-testid={`blocker-missing-${props.sessionKey}`}>
+          Session <code>{props.sessionKey}</code> is not in the fleet.
+        </div>
+      );
+    }
 
     const latestMsg = messages[messages.length - 1];
     const textOptions = latestMsg?.options ?? [];
@@ -52,13 +61,23 @@ export const BlockerCardComponent = defineComponent({
     // A choice card has no command: it is never "safe", and its red-line note is just "needs the owner".
     const isRedline = Boolean(pendingAction?.autoConfirmRedline) && !isChoice;
     const isSafe = Boolean(pendingAction?.safeEligible && !isRedline && !isChoice);
-    const isResolved = session.status === "running" || session.status === "idle";
+    const latestAudit = latestAuditForSession(auditTrail, props.sessionKey);
+    const phase = cardVisualPhase({
+      hasPending: Boolean(pendingAction),
+      latest: latestAudit,
+    });
+    const showUndo = Boolean(
+      latestAudit && mode === "offline" && canUndoEntry(auditTrail, latestAudit.id) && phase !== "pending",
+    );
+    const railDecision =
+      phase === "denied" ? "Denied" : phase === "approved" ? "Approved" : phase === "chosen" ? "Chosen" : "Decision";
 
     return (
       <div
         {...(bindSource ? bindSource() : {})}
-        className={`fb-blocker-card ${isRedline ? "is-redline" : isSafe ? "is-safe" : ""} ${shaking ? "fb-shake" : ""} ${isResolved && !pendingAction ? "is-resolved" : ""}`}
+        className={`fb-blocker-card is-${phase} ${isRedline && phase === "pending" ? "is-redline" : ""} ${isSafe && phase === "pending" ? "is-safe" : ""} ${shaking ? "fb-shake" : ""} ${busy && phase === "pending" ? "is-resolving" : ""}`}
         data-testid={`blocker-card-${props.sessionKey}`}
+        data-phase={phase}
       >
         <div className="fb-blocker-top">
           <div className="fb-blocker-title-wrap">
@@ -95,7 +114,17 @@ export const BlockerCardComponent = defineComponent({
         </div>
 
         <h4 className="fb-blocker-heading">{session.title}</h4>
+        <ol className="fb-card-rail" data-testid={`card-rail-${session.sessionKey}`}>
+          <li className={phase === "pending" ? "is-current" : "is-done"}>Pending</li>
+          <li className={phase === "pending" ? "" : phase === "settled" ? "is-done" : "is-current"}>{railDecision}</li>
+          <li className={phase === "pending" ? "" : "is-done"}>Synced</li>
+        </ol>
         <p className="fb-blocker-preview">{session.preview || latestMsg?.text}</p>
+        {busy && phase === "pending" && (
+          <div className="fb-resolving-note" data-testid={`resolving-${session.sessionKey}`}>
+            Writing decision to the fleet…
+          </div>
+        )}
 
         {pendingAction ? (
           <div className="fb-pending-box">
@@ -240,18 +269,47 @@ export const BlockerCardComponent = defineComponent({
                     );
                   }}
                 >
-                  {opt.key}: {opt.label}
+                  {opt.label.trim().toUpperCase().startsWith(`${opt.key.toUpperCase()}:`) ||
+                  opt.label.trim().toUpperCase().startsWith(`${opt.key.toUpperCase()}：`)
+                    ? opt.label
+                    : `${opt.key}: ${opt.label}`}
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          <div className="fb-resolved-banner">
-            <CheckCircle2 size={14} />
-            <span>
-              Synced in-place via <code>agentsrc.updated</code> SSE · Status:{" "}
-              <strong>{session.status}</strong>
-            </span>
+          <div
+            className={`fb-decision-banner is-${phase}`}
+            data-testid={`decision-banner-${session.sessionKey}`}
+          >
+            {phase === "denied" ? <XCircle size={14} /> : <CheckCircle2 size={14} />}
+            <div className="fb-decision-copy">
+              <strong>{latestAudit ? decisionHeadline(latestAudit.decision) : "Synced in-place"}</strong>
+              <span>
+                {latestAudit
+                  ? latestAudit.summary
+                  : <>via <code>agentsrc.updated</code> · {session.status}</>}
+              </span>
+            </div>
+            {phase === "approved" && (
+              <span className="fb-stamp is-approved" data-testid="stamp-approved">APPROVED</span>
+            )}
+            {phase === "denied" && (
+              <span className="fb-stamp is-denied" data-testid="stamp-denied">DENIED</span>
+            )}
+            {phase === "chosen" && (
+              <span className="fb-stamp is-chosen" data-testid="stamp-chosen">CHOICE</span>
+            )}
+            {showUndo && latestAudit && (
+              <button
+                type="button"
+                className="fb-btn fb-btn-secondary fb-btn-xs"
+                data-testid={`btn-undo-${session.sessionKey}`}
+                onClick={() => void undoApproval(latestAudit.id)}
+              >
+                <RotateCcw size={12} /> Undo
+              </button>
+            )}
           </div>
         )}
 

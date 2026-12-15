@@ -95,6 +95,7 @@ describe("fleetStore against the live hub (PR #146)", () => {
       pendingActionSupported: true,
       toast: null,
       toctouShakeSessionKey: null,
+      approvalAudit: [],
     });
   });
 
@@ -115,6 +116,7 @@ describe("fleetStore against the live hub (PR #146)", () => {
     const st = useFleetStore.getState();
     expect(st.toast?.title).toBe("TOCTOU Fingerprint Mismatch");
     expect(st.pendingActionsBySession[BENCH]?.cardFingerprint).toBe("demo-a8eaddcc09deb25b");
+    expect(st.approvalAudit).toEqual([]);
   });
 
   it("allow with the live fingerprint clears the card in place via agentsrc.updated", async () => {
@@ -128,6 +130,8 @@ describe("fleetStore against the live hub (PR #146)", () => {
     const st = useFleetStore.getState();
     expect(st.pendingActionsBySession[BENCH]).toBeUndefined();
     expect(st.sessions.find((s) => s.sessionKey === BENCH)?.status).toBe("idle");
+    expect(st.approvalAudit[0]?.decision).toBe("allow");
+    expect(st.approvalAudit[0]?.undoable).toBe(false);
     unsub();
   });
 });
