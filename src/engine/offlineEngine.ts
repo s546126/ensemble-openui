@@ -5,6 +5,7 @@ import type {
   ControlLevel,
   FleetTransport,
   FollowLease,
+  PendingActionSnapshot,
   SessionRef,
   SseUpdatedPayload,
 } from "../protocol/types";
@@ -29,6 +30,14 @@ export class OfflineFleetEngine implements FleetTransport {
   private state: DemoFleetSnapshot;
   private listeners = new Set<SseListener>();
   private seq = 1000;
+  /** Last resolved cards, newest last, so the sandbox can undo a decision. */
+  private resolutionJournal: Array<{
+    sessionKey: string;
+    pending: PendingActionSnapshot;
+    status: SessionRef["status"] | undefined;
+    preview: string | undefined;
+    messageId: string;
+  }> = [];
 
   constructor(initial?: DemoFleetSnapshot) {
     this.state = initial ? structuredClone(initial) : createInitialDemoFleet();
@@ -60,6 +69,40 @@ export class OfflineFleetEngine implements FleetTransport {
     if (!card) return null;
     card.cardFingerprint = `fp-drifted-${++this.seq}`;
     return card.cardFingerprint;
+  }
+
+  /**
+   * Restores the latest resolved card for a session. Used by the offline
+   * judge demo so an approval can return to pending. Returns false when
+   * there is nothing to restore or a new card is already waiting.
+   */
+  undoLastResolution(sessionKey: string): boolean {
+    let idx = -1;
+    for (let i = this.resolutionJournal.length - 1; i >= 0; i -= 1) {
+      if (this.resolutionJournal[i].sessionKey === sessionKey) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return false;
+    if (this.state.pendingActions[sessionKey]) return false;
+
+    const snap = this.resolutionJournal[idx];
+    this.state.pendingActions[sessionKey] = structuredClone(snap.pending);
+    const session = this.state.sessions.find((item) => item.sessionKey === sessionKey);
+    if (session) {
+      session.status = snap.status ?? "waiting";
+      session.preview = snap.preview;
+      session.updatedAt = new Date().toISOString();
+    }
+    const messages = this.state.messagesBySession[sessionKey];
+    if (messages) {
+      const messageIdx = messages.findIndex((item) => item.id === snap.messageId);
+      if (messageIdx >= 0) messages.splice(messageIdx, 1);
+    }
+    this.resolutionJournal.splice(idx, 1);
+    this.emitUpdated([sessionKey]);
+    return true;
   }
 
   private recomputeHealth(account: AccountStatus) {
@@ -154,7 +197,6 @@ export class OfflineFleetEngine implements FleetTransport {
           );
         }
 
-        delete this.state.pendingActions[sessionKey];
         const session = this.state.sessions.find((s) => s.sessionKey === sessionKey);
         const now = new Date().toISOString();
         const decisionLabel =
@@ -163,6 +205,16 @@ export class OfflineFleetEngine implements FleetTransport {
             : decision === "deny"
               ? `Denied \`${pending.command}\``
               : `Selected ${decision} for \`${pending.title}\``;
+        const messageId = `m-${++this.seq}`;
+        this.resolutionJournal.push({
+          sessionKey,
+          pending: structuredClone(pending),
+          status: session?.status,
+          preview: session?.preview,
+          messageId,
+        });
+
+        delete this.state.pendingActions[sessionKey];
 
         if (session) {
           session.status = decision === "deny" ? "idle" : "running";
@@ -176,7 +228,7 @@ export class OfflineFleetEngine implements FleetTransport {
 
         const list = (this.state.messagesBySession[sessionKey] ||= []);
         list.push({
-          id: `m-${++this.seq}`,
+          id: messageId,
           role: "tool",
           text: `${decisionLabel} · verified fingerprint ${pending.cardFingerprint}`,
           createdAt: now,

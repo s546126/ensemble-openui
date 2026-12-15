@@ -124,6 +124,12 @@ export const DispatchPlannerComponent = defineComponent({
           />
         </div>
 
+        {ranked.length === 0 ? (
+          <div className="fb-empty" data-testid="dispatch-empty">
+            <p className="fb-empty-title">No candidate accounts are loaded.</p>
+            <p className="fb-subtle">Replay the dispatch scenario once the fleet is online.</p>
+          </div>
+        ) : (
         <div className="fb-dispatch-list">
           {ranked.map(({ acc, eval: ev }) => {
             const checked = effectiveSelected.includes(acc.id);
@@ -192,7 +198,9 @@ export const DispatchPlannerComponent = defineComponent({
             );
           })}
         </div>
+        )}
 
+        {ranked.length > 0 && (
         <div className="fb-dispatch-footer">
           <span className="fb-subtle">
             {effectiveSelected.length} target(s) selected · triggers{" "}
@@ -225,6 +233,7 @@ export const DispatchPlannerComponent = defineComponent({
             Confirm Dispatch ({effectiveSelected.length})
           </button>
         </div>
+        )}
       </div>
     );
   },

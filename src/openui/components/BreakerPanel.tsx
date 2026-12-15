@@ -34,7 +34,7 @@ export const BreakerPanelComponent = defineComponent({
     const [selectedModel, setSelectedModel] = useState(
       account?.availableModels[1] || account?.defaultModel || "",
     );
-    const [backupId, setBackupId] = useState(backups[0]?.id || "grok_bot");
+    const [backupId, setBackupId] = useState(backups[0]?.id || "");
     const [handoffSummary, setHandoffSummary] = useState(
       `Continue regression triage from ${props.accountId} (quota exhausted / breaker active). Preserve test scope and report anomalies.`,
     );
@@ -147,6 +147,12 @@ export const BreakerPanelComponent = defineComponent({
               <code>club.sessions.start</code> with handoff context (Ensemble
               has no in-place session account swap).
             </p>
+            {backups.length === 0 ? (
+              <div className="fb-empty" data-testid="reroute-empty">
+                <p className="fb-empty-title">No healthy backup is free.</p>
+                <p className="fb-subtle">Resume a confirm, follow, or auto account with quota left, then reroute.</p>
+              </div>
+            ) : (
             <div className="fb-inline-form">
               <select
                 className="fb-select"
@@ -162,7 +168,7 @@ export const BreakerPanelComponent = defineComponent({
               </select>
               <button
                 type="button"
-                disabled={busyReroute || !backupId}
+                disabled={busyReroute || !backupId || !handoffSummary.trim()}
                 className="fb-btn fb-btn-primary"
                 data-testid={`btn-reroute-${account.id}`}
                 onClick={() => {
@@ -180,11 +186,13 @@ export const BreakerPanelComponent = defineComponent({
                 <ArrowRightLeft size={14} /> Reroute & Handoff
               </button>
             </div>
-            <input
-              type="text"
-              className="fb-input"
+            )}
+            <textarea
+              className="fb-textarea"
+              rows={2}
               value={handoffSummary}
               onChange={(e) => setHandoffSummary(e.target.value)}
+              aria-label="Handoff summary"
             />
           </div>
         </div>

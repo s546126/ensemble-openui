@@ -49,6 +49,32 @@ describe("OfflineFleetEngine state machine & sanitization", () => {
     expect(after.action).toBeNull();
   });
 
+  it("undo restores the denied card and refuses a second undo", async () => {
+    const engine = new OfflineFleetEngine();
+    const sk = "sess:claude_duet:release-push";
+    const before = (await engine.rpc("club.actions.read", {
+      session_key: sk,
+    })) as { action: { cardFingerprint: string } };
+
+    await engine.rpc("club.actions.resolve", {
+      session_key: sk,
+      decision: "deny",
+      card_fingerprint: before.action.cardFingerprint,
+    });
+
+    expect(engine.undoLastResolution(sk)).toBe(true);
+    const restored = (await engine.rpc("club.actions.read", {
+      session_key: sk,
+    })) as { action: { cardFingerprint: string } | null };
+    expect(restored.action?.cardFingerprint).toBe(before.action.cardFingerprint);
+
+    const sessions = (await engine.rpc("agentsrc.sessions")) as {
+      sessions: Array<{ sessionKey: string; status?: string }>;
+    };
+    expect(sessions.sessions.find((session) => session.sessionKey === sk)?.status).toBe("waiting");
+    expect(engine.undoLastResolution(sk)).toBe(false);
+  });
+
   it("auto-revokes FollowLeases when downgrading assistant_control to read/confirm/off", async () => {
     const engine = new OfflineFleetEngine();
     const before = (await engine.rpc("club.leases.list", {

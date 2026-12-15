@@ -14,6 +14,8 @@
     "dev": "vite",
     "live": "ENSEMBLE_LIVE=1 vite --port 5173",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
+    "lint": "eslint src",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -31,12 +33,16 @@
     "zustand": "^4.5.5"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "eslint": "^10.17.0",
+    "jsdom": "^31.3.0",
     "playwright-core": "^1.52.0",
     "typescript": "^5.8.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^6.3.5",
     "vitest": "^3.1.3"
   }

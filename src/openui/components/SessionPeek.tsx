@@ -63,6 +63,12 @@ export const SessionPeekComponent = defineComponent({
         </div>
 
         <div className="fb-msg-list">
+          {messages.length === 0 && (
+            <div className="fb-empty" data-testid="session-peek-empty">
+              <p className="fb-empty-title">No transcript yet.</p>
+              <p className="fb-subtle">Messages show up here after the agent replies.</p>
+            </div>
+          )}
           {messages.map((m) => (
             <div key={m.id} className={`fb-msg fb-msg-${m.role}`}>
               <div className="fb-msg-meta">

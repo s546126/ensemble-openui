@@ -9,6 +9,8 @@ export interface ScreenPreset {
   title: string;
   prompt: string;
   badge: string;
+  cue: string;
+  watchFor: string;
 }
 
 export const SCREEN_PRESETS: ScreenPreset[] = [
@@ -18,6 +20,8 @@ export const SCREEN_PRESETS: ScreenPreset[] = [
     title: "Blocker Triage",
     prompt: "Who's blocked? Show pending approvals and risk order.",
     badge: "3 blocked",
+    cue: "Waiting agents are sorted by risk. The force-push stays red until you explicitly allow or deny it.",
+    watchFor: "The card stamps Approved or Denied in place, and the audit trail records it.",
   },
   {
     id: "s2_verdict",
@@ -25,6 +29,8 @@ export const SCREEN_PRESETS: ScreenPreset[] = [
     title: "Verdict Matrix",
     prompt: "Compare Claude, Gemini, and Grok on zero-flicker SSE store.",
     badge: "3 agents",
+    cue: "Claude, Gemini, and Grok already answered. Pick a winner without leaving the matrix.",
+    watchFor: "Adopt Winner highlights that column and marks the others read.",
   },
   {
     id: "s3_dispatch",
@@ -32,6 +38,8 @@ export const SCREEN_PRESETS: ScreenPreset[] = [
     title: "Dispatch Planner",
     prompt: "Dispatch release regression suite to the best available Agent.",
     badge: "Preflight",
+    cue: "Quota and control gates decide who can take the regression suite.",
+    watchFor: "Groq and Dots stay greyed out, with a reason, before you confirm.",
   },
   {
     id: "s4_breaker",
@@ -39,8 +47,19 @@ export const SCREEN_PRESETS: ScreenPreset[] = [
     title: "Breaker & Reroute",
     prompt: "Groq is exhausted — open breaker, gate dial, and lease ledger.",
     badge: "0/14400",
+    cue: "Groq is exhausted. Pause it, then drop Gemini to READ so the lease revokes.",
+    watchFor: "The lease ledger empties as soon as the gate drops.",
   },
 ];
+
+export function scenarioById(id: ScreenIntentId): ScreenPreset {
+  return SCREEN_PRESETS.find((preset) => preset.id === id) ?? SCREEN_PRESETS[0];
+}
+
+export function nextScenario(id: ScreenIntentId): ScreenPreset {
+  const index = SCREEN_PRESETS.findIndex((preset) => preset.id === id);
+  return SCREEN_PRESETS[(index + 1) % SCREEN_PRESETS.length];
+}
 
 export function matchIntentFromPrompt(input: string): ScreenIntentId {
   const q = input.toLowerCase();

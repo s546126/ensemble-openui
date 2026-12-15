@@ -14,9 +14,12 @@ import {
   X,
 } from "lucide-react";
 import { ByokDrawer } from "./components/ByokDrawer";
+import { ScreenBoundary } from "./components/ScreenBoundary";
 import {
   loadByokConfig,
   matchIntentFromPrompt,
+  nextScenario,
+  scenarioById,
   SCREEN_PRESETS,
   streamOpenUIScreen,
   type ByokConfig,
@@ -25,6 +28,55 @@ import {
 import { handleFleetOpenUIAction } from "./openui/actions";
 import { fleetLibrary } from "./openui/library";
 import { useFleetStore } from "./store/fleetStore";
+
+function DemoTour({
+  activeIntent,
+  mode,
+  onSelect,
+}: {
+  activeIntent: ScreenIntentId;
+  mode: "live" | "offline";
+  onSelect: (intent: ScreenIntentId, prompt: string) => void;
+}) {
+  const current = scenarioById(activeIntent);
+  const upcoming = nextScenario(activeIntent);
+  const step = SCREEN_PRESETS.findIndex((preset) => preset.id === activeIntent) + 1;
+
+  return (
+    <section
+      className={`fb-demo-tour ${mode === "offline" ? "is-offline" : "is-live"}`}
+      data-testid="demo-tour"
+      data-mode={mode}
+      data-step={step}
+    >
+      <div className="fb-demo-tour-copy">
+        <span className="fb-kicker">
+          {mode === "offline" ? "OFFLINE JUDGE TOUR" : "LIVE HUB"} · STEP {step}/{SCREEN_PRESETS.length}
+        </span>
+        <p className="fb-demo-cue">{current.cue}</p>
+        <p className="fb-demo-watch">Watch for: {current.watchFor}</p>
+      </div>
+      <div className="fb-demo-tour-actions">
+        <button
+          type="button"
+          className="fb-btn fb-btn-primary fb-btn-xs"
+          data-testid="btn-tour-next"
+          onClick={() => onSelect(upcoming.id, upcoming.prompt)}
+        >
+          Next: {upcoming.shortLabel}
+        </button>
+        <button
+          type="button"
+          className="fb-btn fb-btn-ghost fb-btn-xs"
+          data-testid="btn-tour-replay"
+          onClick={() => onSelect(current.id, current.prompt)}
+        >
+          Replay
+        </button>
+      </div>
+    </section>
+  );
+}
 
 export function App() {
   const init = useFleetStore((s) => s.init);
@@ -48,6 +100,8 @@ export function App() {
   const [byokOpen, setByokOpen] = useState(false);
   const [byokCfg, setByokCfg] = useState<ByokConfig>(() => loadByokConfig());
   const [pulseFlash, setPulseFlash] = useState(false);
+  const [screenError, setScreenError] = useState<string | null>(null);
+  const [promptHint, setPromptHint] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const bootedRef = useRef(false);
@@ -60,17 +114,28 @@ export function App() {
 
       setActiveIntent(intent);
       setIsStreaming(true);
+      setScreenError(null);
+      setPromptHint(null);
 
       const store = useFleetStore.getState();
-      await streamOpenUIScreen({
-        intent,
-        prompt: promptText,
-        accounts: store.accounts,
-        sessions: store.sessions,
-        byok: byokCfg,
-        signal: ctrl.signal,
-        onChunk: (acc) => setOpenuiResponse(acc),
-      });
+      try {
+        const program = await streamOpenUIScreen({
+          intent,
+          prompt: promptText,
+          accounts: store.accounts,
+          sessions: store.sessions,
+          byok: byokCfg,
+          signal: ctrl.signal,
+          onChunk: (acc) => setOpenuiResponse(acc),
+        });
+        if (!ctrl.signal.aborted && !program.includes("FleetScreen")) {
+          setScreenError("The scenario stream did not include a cockpit screen.");
+        }
+      } catch (err) {
+        if (!ctrl.signal.aborted) {
+          setScreenError(err instanceof Error ? err.message : "Could not stream this scenario.");
+        }
+      }
 
       if (!ctrl.signal.aborted) {
         setIsStreaming(false);
@@ -100,7 +165,10 @@ export function App() {
   const handlePromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = promptInput.trim();
-    if (!text) return;
+    if (!text) {
+      setPromptHint("Pick a scenario above, or type a command such as “Who's blocked?”.");
+      return;
+    }
     const intent = matchIntentFromPrompt(text);
     setPromptInput("");
     void triggerScreen(intent, text);
@@ -190,6 +258,7 @@ export function App() {
                   aria-selected={active}
                   className={`fb-scenario-tab ${active ? "is-active" : ""}`}
                   data-testid={`tab-${preset.id}`}
+                  title={preset.cue}
                   onClick={() => void triggerScreen(preset.id, preset.prompt)}
                 >
                   <span>{preset.shortLabel}</span>
@@ -206,7 +275,10 @@ export function App() {
               className="fb-prompt-input"
               data-testid="command-input"
               value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
+              onChange={(e) => {
+                setPromptInput(e.target.value);
+                if (e.target.value.trim()) setPromptHint(null);
+              }}
               placeholder="Command Fleet Bridge... e.g. 'Who's blocked?' · 'Compare Claude/Gemini/Grok' · 'Groq is exhausted'"
             />
             <button
@@ -217,6 +289,17 @@ export function App() {
               <Send size={13} /> Run
             </button>
           </form>
+          {promptHint && (
+            <p className="fb-prompt-hint" data-testid="prompt-hint" role="status">
+              {promptHint}
+            </p>
+          )}
+
+          <DemoTour
+            activeIntent={activeIntent}
+            mode={mode}
+            onSelect={(intent, prompt) => void triggerScreen(intent, prompt)}
+          />
         </nav>
 
         <main className="fb-workspace">
@@ -239,18 +322,52 @@ export function App() {
 
           <div className="fb-renderer-stage" data-testid="renderer-stage">
             {!initialized ? (
-              <div className="fb-loading-state">
+              <div className="fb-loading-state" data-testid="screen-loading">
                 Initializing Fleet Bridge transport &amp; SSE store...
               </div>
+            ) : screenError ? (
+              <div className="fb-empty fb-empty-error" data-testid="screen-error" role="alert">
+                <p className="fb-empty-title">This scenario did not load.</p>
+                <p className="fb-subtle">{screenError}</p>
+                <button
+                  type="button"
+                  className="fb-btn fb-btn-primary"
+                  data-testid="btn-screen-retry"
+                  onClick={() => void triggerScreen(activeIntent, scenarioById(activeIntent).prompt)}
+                >
+                  Retry scenario
+                </button>
+              </div>
+            ) : !openuiResponse && !isStreaming ? (
+              <div className="fb-empty" data-testid="screen-empty">
+                <p className="fb-empty-title">Choose a scenario to mount the cockpit.</p>
+                <div className="fb-action-row fb-empty-actions">
+                  {SCREEN_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="fb-btn fb-btn-secondary fb-btn-xs"
+                      onClick={() => void triggerScreen(preset.id, preset.prompt)}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ) : (
-              <Renderer
-                response={openuiResponse}
-                library={fleetLibrary}
-                isStreaming={isStreaming}
-                onAction={(event) => {
-                  void handleFleetOpenUIAction(event);
-                }}
-              />
+              <ScreenBoundary
+                resetKey={`${activeIntent}:${openuiResponse?.length ?? 0}`}
+                onRetry={() => void triggerScreen(activeIntent, scenarioById(activeIntent).prompt)}
+              >
+                <Renderer
+                  response={openuiResponse}
+                  library={fleetLibrary}
+                  isStreaming={isStreaming}
+                  onAction={(event) => {
+                    void handleFleetOpenUIAction(event);
+                  }}
+                />
+              </ScreenBoundary>
             )}
           </div>
         </main>
