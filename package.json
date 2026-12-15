@@ -5,6 +5,11 @@
   "type": "module",
   "description": "Fleet Bridge — Ensemble x OpenUI multi-agent command, quota & permission cockpit",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/s546126/ensemble-openui.git"
+  },
+  "homepage": "https://github.com/s546126/ensemble-openui",
   "scripts": {
     "dev": "vite",
     "live": "ENSEMBLE_LIVE=1 vite --port 5173",

@@ -408,7 +408,7 @@ export class OfflineFleetEngine implements FleetTransport {
 
       case "club.leases.grant": {
         const sessionKey = String(params.session_key || "");
-        const ttl = Number(params.ttl || 360);
+        const ttl = params.ttl_ms ? Math.round(Number(params.ttl_ms) / 60_000) : Number(params.ttl || 360);
         const maxTurns = Number(params.max_turns || 10);
         const allowBackground = Boolean(params.allow_background ?? true);
         const session = this.state.sessions.find((s) => s.sessionKey === sessionKey);

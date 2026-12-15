@@ -2,9 +2,19 @@
 
 > **Every answer is a cockpit.**  
 > Built for **Burn The Chat (OpenUI Buildathon · Application / Slow Burn Track)**.  
-> Target public repository: `https://github.com/s546126/ensemble-openui` (placeholder until push).
+> Repository: [`github.com/s546126/ensemble-openui`](https://github.com/s546126/ensemble-openui) · MIT licensed.
 
 Fleet Bridge is an independent MIT-licensed multi-agent command, quota scheduling, and permission-gate cockpit powered by [`@openuidev/react-lang`](https://www.npmjs.com/package/@openuidev/react-lang), [`@openuidev/react-ui`](https://www.npmjs.com/package/@openuidev/react-ui), and the [`nwverse/ensemble`](https://github.com/nwverse/ensemble) JSON-RPC & SSE protocol.
+
+| S1 · Blocker Triage | S2 · Verdict Matrix |
+|---|---|
+| ![S1 Blocker Triage: UNSAFE redline force-push card next to a SAFE go test card resolved in place via SSE](./artifacts/s1-triage.png) | ![S2 Verdict Matrix: three agents compared on verdict, evidence, risk, latency, quota cost and tool calls with Adopt Winner](./artifacts/s2-verdict.png) |
+| **S3 · Quota Preflight & Safe Dispatch** | **S4 · Circuit Breaker & Reroute** |
+| ![S3 Dispatch Planner: OFF and READ or exhausted accounts greyed out with explicit reasons before club.sessions.start](./artifacts/s3-dispatch.png) | ![S4 Breaker Panel: paused account, gate downgrade and FollowLease auto-revoked in the Lease Ledger](./artifacts/s4-breaker.png) |
+
+**Live hub (real `personal-agent-club serve -demo`, ensemble `main` @ `8861f34`, PR #146):** the real `git push --force` card renders as `UNSAFE REDLINE` (`auto_confirm_redline.reason = remote_publish_forbidden`) and a stale `card_fingerprint` is refused by the hub with `409 FINGERPRINT_MISMATCH`:
+
+![Live hub: real redline card from serve -demo, TOCTOU probe refused with FINGERPRINT_MISMATCH](./artifacts/s1-live-pr146.png)
 
 ---
 
@@ -51,10 +61,15 @@ To use your own OpenAI-compatible model for live OpenUI Lang generation, click *
 
 ### Mode 2: Local Live Hub (`personal-agent-club serve -demo`)
 
+Requires an Ensemble build that includes [nwverse/ensemble#146](https://github.com/nwverse/ensemble/pull/146) (synthetic confirmation cards in `serve -demo`, `main` ≥ `8861f34`):
+
 ```bash
-# Ensure `personal-agent-club` is on PATH (or set ENSEMBLE_BIN=/path/to/personal-agent-club)
-npm run live
+git clone --depth 1 https://github.com/nwverse/ensemble /tmp/ensemble
+(cd /tmp/ensemble && go build -o personal-agent-club ./cmd/personal-agent-club)
+ENSEMBLE_BIN=/tmp/ensemble/personal-agent-club npm run live
 ```
+
+`serve -demo` is fully in-memory: no accounts, no credentials, no data directory, and resolving a card only appends a synthetic receipt (nothing is executed).
 
 The Vite local BFF middleware (`server/ensembleBffPlugin.ts`):
 - Spawns `personal-agent-club serve -demo -listen 127.0.0.1:7655`
@@ -62,30 +77,43 @@ The Vite local BFF middleware (`server/ensembleBffPlugin.ts`):
 - Forwards `/api/ensemble/rpc` and `/api/ensemble/events` with `Host: 127.0.0.1:7655`, `X-Ensemble-Web: 1`, and `X-Ensemble-Local-Key`, strictly omitting all `X-Forwarded-*` / `Forwarded` / `Via` / `CF-*` / `Tailscale-*` headers
 - Enforces an explicit RPC whitelist blocking `accounts.add/remove/replace_credential`, `import`, `logins.*`, `settings.set`, and `open_browser`
 
+### Live wire contract (verified against PR #146)
+
+| RPC / event | Real hub shape | Cockpit mapping |
+|---|---|---|
+| `club.actions.read` | `{action: {kind: "run_command" \| "choice", command, prompt, options[], card_fingerprint, safe_eligible, safe_reason, auto_confirm_redline: {pass, reason}}}` or `{action: null}` | `run_command → command`; `UNSAFE REDLINE` when `auto_confirm_redline.pass === false` (reason shown); choice options answered as 1-based `option:N` |
+| `club.actions.read` on a provider without cards | HTTP 501 `{code: "unsupported"}` | Per session only — other providers' cards keep loading |
+| `club.actions.resolve` `{session_key, decision, card_fingerprint}` | 200 `{resolved, settled, cardFingerprint}`; 409 `{code: "conflict", reason: "FINGERPRINT_MISMATCH" \| "NO_PENDING_ACTION"}` | TOCTOU shake + toast + targeted refetch of the live card |
+| `GET /v1/spaces/default/events` | `event: agentsrc.updated` `data: {"session_keys": [...]}` | Refetch only those sessions; card flips to `Synced in-place` |
+| `agentsrc.sessions` / `agentsrc.messages` | camelCase sessions with `status` + `pendingActionFingerprint`; messages as `blocks[]` (`text` / `tool-call`) | Only `waiting` / fingerprinted sessions are probed for cards; blocks flattened to text + tool-call receipts |
+
+In live mode each card also offers **Probe TOCTOU (stale fp)**: it answers `deny` with a deliberately stale fingerprint, so the real hub must refuse with `409 FINGERPRINT_MISMATCH` (a `deny` can never execute anything, even against a misbehaving hub).
+
 ---
 
 ## Verification & Quality Gates
 
 ```bash
 npm run scan:secrets   # Privacy & secret deny-list scan (0 hits)
-npm test               # Vitest unit tests (whitelist, state machine, OpenUI Lang parser)
+npm test               # Vitest: whitelist, state machine, OpenUI Lang parser, PR #146 live wire contract
 npm run build          # TypeScript strict check + Vite production bundle
 npm run e2e            # Headless Chromium Playwright E2E across S1-S4 + screenshots in artifacts/
 ```
 
 ---
 
-## 60-Second Demo Video Storyboard
+## Demo Video (51 s, 1080p)
+
+Recorded end to end against the **real** `personal-agent-club serve -demo` hub (ensemble `main` @ `8861f34`) through the loopback BFF — no offline fixtures.
 
 | Time | Beat | On-Screen Action |
 |---|---|---|
-| **0–5s** | Hook | Title card: *"6 AI Agents. 3 Blocked. 1 Quota Exhausted."* |
-| **5–15s** | S1 Blocker Triage | Type `"Who's blocked?"` → `TriageQueue` streams in; `git push --force` flagged red `UNSAFE REDLINE`, `go test ./...` flagged `SAFE ELIGIBLE`. |
-| **15–25s** | Live RPC + SSE | Click **Allow** on `go test ./...` → card updates in-place to `RUNNING`, top-right SSE pulse badge flashes (`agentsrc.updated`). |
-| **25–35s** | S2 & S3 | Open `DispatchPlanner` (Groq `0/14400` & Dots `READ` greyed out with reasons) → switch to `VerdictMatrix` and click **Adopt Winner**. |
-| **35–48s** | S4 Circuit Breaker | Open `BreakerPanel`, pause Groq, downgrade Gemini Tasks from `FOLLOW` → `READ` and watch `LeaseLedger` auto-revoke its `FollowLease` in-place. |
-| **48–55s** | Real Go Engine | Brief terminal cut showing `personal-agent-club serve -demo` (local key redacted) — *"Real Go Engine · Zero Account Setup"*. |
-| **55–60s** | Outro | Fleet Bridge logo, `github.com/s546126/ensemble-openui`, tagline: **"Every answer is a cockpit."** |
+| **0–5s** | Hook | Title card: *"6 AI agents. 3 blocked. 1 quota exhausted."* |
+| **5–21s** | S1 · real cards | `LIVE HUB` badge; `git push --force` flagged `UNSAFE REDLINE` (`remote_publish_forbidden`); **Probe TOCTOU** refused with `409 FINGERPRINT_MISMATCH`; **Allow** on `go test ./...` → `agentsrc.updated` SSE flips the card to `Synced in-place`. |
+| **21–28s** | S2 · Verdict Matrix | Three live sessions side by side → **Adopt Winner** (`agentsrc.send` + `agentsrc.mark_read`). |
+| **28–36s** | S3 · Quota Preflight | Groq (`OFF`, `0/14400`) and Dots (`READ`) greyed out with reasons → **Confirm Dispatch** (`club.sessions.start`). |
+| **36–46s** | S4 · Circuit Breaker | Pause Groq; downgrade Gemini `FOLLOW → READ`; the hub auto-revokes the `FollowLease` (`revokeReason: control_read`) and the ledger empties in place. |
+| **46–51s** | Outro | `github.com/s546126/ensemble-openui` · **"Every answer is a cockpit."** |
 
 ---
 

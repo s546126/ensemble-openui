@@ -36,6 +36,7 @@ export const BlockerCardComponent = defineComponent({
     const mode = useFleetStore((s) => s.mode);
     const setPeekSessionKey = useFleetStore((s) => s.setPeekSessionKey);
     const simulateToctouDrift = useFleetStore((s) => s.simulateToctouDrift);
+    const probeLiveToctou = useFleetStore((s) => s.probeLiveToctou);
     const busy = useFleetStore(
       (s) =>
         Boolean(s.busyKeys[`resolve:${props.sessionKey}`]) ||
@@ -47,8 +48,10 @@ export const BlockerCardComponent = defineComponent({
 
     const latestMsg = messages[messages.length - 1];
     const textOptions = latestMsg?.options ?? [];
-    const isRedline = Boolean(pendingAction?.autoConfirmRedline);
-    const isSafe = Boolean(pendingAction?.safeEligible && !isRedline);
+    const isChoice = pendingAction?.kind === "choice";
+    // A choice card has no command: it is never "safe", and its red-line note is just "needs the owner".
+    const isRedline = Boolean(pendingAction?.autoConfirmRedline) && !isChoice;
+    const isSafe = Boolean(pendingAction?.safeEligible && !isRedline && !isChoice);
     const isResolved = session.status === "running" || session.status === "idle";
 
     return (
@@ -96,14 +99,22 @@ export const BlockerCardComponent = defineComponent({
 
         {pendingAction ? (
           <div className="fb-pending-box">
-            <div className="fb-command-line">
-              <code>$ {pendingAction.command}</code>
+            <div className="fb-command-line" data-testid={`card-kind-${pendingAction.kind}`}>
+              <code>
+                {isChoice
+                  ? `? ${pendingAction.prompt || pendingAction.title}`
+                  : `$ ${pendingAction.command}`}
+              </code>
               <span className="fb-fp-tag" title="TOCTOU card_fingerprint">
                 fp:{pendingAction.cardFingerprint}
               </span>
             </div>
             <div className={`fb-policy-note ${isRedline ? "is-redline" : ""}`}>
-              {isRedline ? (
+              {isChoice ? (
+                <>
+                  <AlertTriangle size={13} /> Owner decision required · {pendingAction.summary || pendingAction.title}
+                </>
+              ) : isRedline ? (
                 <>
                   <AlertTriangle size={13} />{" "}
                   {pendingAction.redlineReason || pendingAction.safeReason}
@@ -116,6 +127,7 @@ export const BlockerCardComponent = defineComponent({
             </div>
 
             <div className="fb-action-row">
+              {!isChoice && (
               <button
                 type="button"
                 disabled={busy}
@@ -136,6 +148,7 @@ export const BlockerCardComponent = defineComponent({
                 <CheckCircle2 size={14} />
                 {isRedline ? "Allow Anyway (Explicit)" : "Allow"}
               </button>
+              )}
 
               <button
                 type="button"
@@ -162,7 +175,8 @@ export const BlockerCardComponent = defineComponent({
                   key={opt.id}
                   type="button"
                   disabled={busy}
-                  className="fb-btn fb-btn-ghost"
+                  className={`fb-btn ${isChoice ? "fb-btn-primary" : "fb-btn-ghost"}`}
+                  data-testid={`btn-choice-${session.sessionKey}-${opt.id}`}
                   onClick={() => {
                     void triggerAction(
                       `Choose ${opt.label}`,
@@ -179,7 +193,7 @@ export const BlockerCardComponent = defineComponent({
                 </button>
               ))}
 
-              {mode === "offline" && (
+              {mode === "offline" ? (
                 <button
                   type="button"
                   className="fb-btn fb-btn-ghost fb-btn-xs"
@@ -187,6 +201,17 @@ export const BlockerCardComponent = defineComponent({
                   onClick={() => simulateToctouDrift(session.sessionKey)}
                 >
                   Test TOCTOU Drift
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="fb-btn fb-btn-ghost fb-btn-xs"
+                  data-testid={`btn-toctou-probe-${session.sessionKey}`}
+                  title="Send deny with a stale card_fingerprint: the live hub must refuse with 409 FINGERPRINT_MISMATCH"
+                  onClick={() => void probeLiveToctou(session.sessionKey)}
+                >
+                  Probe TOCTOU (stale fp)
                 </button>
               )}
             </div>

@@ -383,8 +383,8 @@ export function createInitialDemoFleet(): DemoFleetSnapshot {
       title: "Destructive Git Force Push",
       command: "git push --force origin release/0.7",
       options: [
-        { id: "option:0", label: "Use --force-with-lease on staging" },
-        { id: "option:1", label: "Create release/0.7.63-rc1 instead" },
+        { id: "option:1", label: "Use --force-with-lease on staging" },
+        { id: "option:2", label: "Create release/0.7.63-rc1 instead" },
       ],
       cardFingerprint: "fp-redline-7c91e2",
       safeEligible: false,
@@ -399,8 +399,8 @@ export function createInitialDemoFleet(): DemoFleetSnapshot {
       title: "Run Go Unit Test Suite",
       command: "go test ./...",
       options: [
-        { id: "option:0", label: "Run full go test ./..." },
-        { id: "option:1", label: "Run ./internal/club/... only" },
+        { id: "option:1", label: "Run full go test ./..." },
+        { id: "option:2", label: "Run ./internal/club/... only" },
       ],
       cardFingerprint: "fp-safe-3a48b1",
       safeEligible: true,

@@ -101,19 +101,64 @@ export interface FleetStoreState {
     handoffSummary: string,
   ) => Promise<string | null>;
   simulateToctouDrift: (sessionKey: string) => void;
+  /**
+   * Live hub only: answer the card with a deliberately stale fingerprint so the real hub's TOCTOU guard answers
+   * 409 FINGERPRINT_MISMATCH. Always decision "deny", so even a broken guard could never execute the command.
+   */
+  probeLiveToctou: (sessionKey: string) => Promise<void>;
 }
 
 let toastSeq = 0;
 
-function extractErr(err: unknown): { code: string; message: string } {
+export function extractErr(err: unknown): { code: string; reason: string; message: string } {
   if (err && typeof err === "object") {
-    const e = err as { code?: string; message?: string };
+    const e = err as { code?: string; reason?: string; message?: string };
     return {
       code: e.code || "RPC_ERROR",
+      reason: e.reason || "",
       message: e.message || "Unexpected RPC failure",
     };
   }
-  return { code: "RPC_ERROR", message: String(err) };
+  return { code: "RPC_ERROR", reason: "", message: String(err) };
+}
+
+/** agentsrc.send needs a UUID client_id (idempotency key) on the real hub. */
+export function newClientId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** club.sessions.start answers a camelCase session ref upstream; fixtures answer `session_key`. */
+export function startedSessionKey(res: unknown): string | null {
+  const r = (res && typeof res === "object" ? res : {}) as { sessionKey?: unknown; session_key?: unknown };
+  const k = r.sessionKey ?? r.session_key;
+  return typeof k === "string" && k ? k : null;
+}
+
+/**
+ * Upstream hub answers `{code:"conflict", reason:"FINGERPRINT_MISMATCH"}` (HTTP 409); the offline engine puts
+ * the reason in `code`. Match either.
+ */
+export function errorIs(err: { code: string; reason: string }, reason: string): boolean {
+  return err.code === reason || err.reason === reason;
+}
+
+/**
+ * Whether a session may carry a confirmation card worth reading. Offline sandbox: always read (cheap, in-memory).
+ * Live hub: only sessions the listing reports as waiting or with a pending_action_fingerprint, so providers without
+ * cards are not probed on every refresh.
+ */
+export function shouldReadPendingAction(
+  mode: FleetMode,
+  session: Pick<SessionRef, "status" | "pendingActionFingerprint">,
+  waitingForUser = false,
+): boolean {
+  if (mode !== "live") return true;
+  return session.status === "waiting" || Boolean(session.pendingActionFingerprint) || waitingForUser;
 }
 
 export const useFleetStore = create<FleetStoreState>((set, get) => {
@@ -148,9 +193,12 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
       });
       return { supported: true, action: normalizePendingAction(raw) };
     } catch (err) {
-      const { code, message } = extractErr(err);
+      const { code, reason, message } = extractErr(err);
+      // Upstream answers 501 {code:"unsupported"} for providers without in-page cards. That is per session /
+      // provider, never a reason to stop reading cards on the other sessions.
       if (
         code.toLowerCase().includes("unsupported") ||
+        reason.toLowerCase().includes("unsupported") ||
         message.toLowerCase().includes("unsupported")
       ) {
         return { supported: false, action: null };
@@ -255,8 +303,9 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
       const [statusRaw, sessionsRaw, liveBulkRaw, leasesBulkRaw] = await Promise.all([
         transport.rpc("agentsrc.status"),
         transport.rpc("agentsrc.sessions"),
-        transport.rpc("club.live").catch(() => null),
-        transport.rpc("club.leases.list").catch(() => null),
+        // The live hub needs session_key / account_id for these; only the offline sandbox has a bulk form.
+        transport.mode === "live" ? null : transport.rpc("club.live").catch(() => null),
+        transport.mode === "live" ? null : transport.rpc("club.leases.list").catch(() => null),
       ]);
 
       const accounts = normalizeAccounts(statusRaw);
@@ -319,7 +368,8 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
         ...get().messagesBySession,
       };
       const pendingActionsBySession: Record<string, PendingActionSnapshot> = {};
-      let pendingActionSupported = true;
+      let probed = 0;
+      let supportedCount = 0;
 
       await Promise.all(
         hydratedSessions.map(async (s) => {
@@ -328,16 +378,22 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
             .catch(() => ({ messages: [] }));
           messagesBySession[s.sessionKey] = normalizeMessages(msgRaw);
 
-          if (pendingActionSupported) {
+          if (
+            shouldReadPendingAction(
+              transport.mode,
+              s,
+              liveState.sessions[s.sessionKey]?.waitingForUser,
+            )
+          ) {
+            probed += 1;
             const pa = await fetchPendingActionSafe(transport, s.sessionKey);
-            if (!pa.supported) {
-              pendingActionSupported = false;
-            } else if (pa.action) {
-              pendingActionsBySession[s.sessionKey] = pa.action;
-            }
+            if (pa.supported) supportedCount += 1;
+            if (pa.action) pendingActionsBySession[s.sessionKey] = pa.action;
           }
         }),
       );
+      // Cards are "unsupported" only when every probed session said so.
+      const pendingActionSupported = probed === 0 || supportedCount > 0;
 
       set({
         accounts,
@@ -357,8 +413,9 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
       const [statusRaw, sessionsRaw, liveBulkRaw, leasesBulkRaw] = await Promise.all([
         transport.rpc("agentsrc.status"),
         transport.rpc("agentsrc.sessions"),
-        transport.rpc("club.live").catch(() => null),
-        transport.rpc("club.leases.list").catch(() => null),
+        // The live hub needs session_key / account_id for these; only the offline sandbox has a bulk form.
+        transport.mode === "live" ? null : transport.rpc("club.live").catch(() => null),
+        transport.mode === "live" ? null : transport.rpc("club.leases.list").catch(() => null),
       ]);
 
       const accounts = normalizeAccounts(statusRaw);
@@ -412,15 +469,21 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
             .catch(() => ({ messages: [] }));
           nextMessages[sk] = normalizeMessages(msgRaw);
 
-          if (supported) {
-            const pa = await fetchPendingActionSafe(transport, sk);
-            if (!pa.supported) {
-              supported = false;
-            } else if (pa.action) {
-              nextPending[sk] = pa.action;
-            } else {
-              delete nextPending[sk];
-            }
+          const listed = sessions.find((x) => x.sessionKey === sk);
+          const mayHaveCard =
+            !listed ||
+            shouldReadPendingAction(transport.mode, listed, liveState.sessions[sk]?.waitingForUser);
+          if (!mayHaveCard) {
+            // The listing says this session is no longer waiting: its card is gone (resolved in place).
+            delete nextPending[sk];
+            return;
+          }
+          const pa = await fetchPendingActionSafe(transport, sk);
+          if (pa.supported) supported = true;
+          if (pa.action) {
+            nextPending[sk] = pa.action;
+          } else {
+            delete nextPending[sk];
           }
         }),
       );
@@ -491,8 +554,9 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
             `Sent '${decision}' with verified fingerprint ${cardFingerprint}`,
           );
         } catch (err) {
-          const { code, message } = extractErr(err);
-          if (code === "FINGERPRINT_MISMATCH") {
+          const e = extractErr(err);
+          const { code, message } = e;
+          if (errorIs(e, "FINGERPRINT_MISMATCH")) {
             set({ toctouShakeSessionKey: sessionKey });
             setTimeout(() => {
               if (get().toctouShakeSessionKey === sessionKey) {
@@ -500,6 +564,9 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
               }
             }, 1400);
             pushToast("warning", "TOCTOU Fingerprint Mismatch", message);
+            await get().refetchSessionsByKeys([sessionKey]);
+          } else if (errorIs(e, "NO_PENDING_ACTION")) {
+            pushToast("info", "Card already answered", message);
             await get().refetchSessionsByKeys([sessionKey]);
           } else {
             pushToast("error", `Resolve failed (${code})`, message);
@@ -516,6 +583,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
         try {
           await transport.rpc("agentsrc.send", {
             session_key: sessionKey,
+            client_id: newClientId(),
             text,
           });
           pushToast("success", "Instruction sent", text);
@@ -541,7 +609,8 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
         try {
           await transport.rpc("club.leases.grant", {
             session_key: sessionKey,
-            ttl: opts?.ttl ?? 360,
+            // upstream: ttl is a duration string or ttl_ms; the cockpit works in minutes
+            ttl_ms: (opts?.ttl ?? 360) * 60_000,
             max_turns: opts?.maxTurns ?? 10,
             allow_background: opts?.allowBackground ?? true,
           });
@@ -581,16 +650,30 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
 
       await withBusy(`control:${accountId}`, async () => {
         try {
+          const activeBefore = get().leases.filter((l) => l.accountId === accountId && l.active).length;
           const res = (await transport.rpc("club.accounts.update", {
             account_id: accountId,
             assistant_control: control,
           })) as { auto_revoked_leases?: number };
 
           // Always re-verify leases via club.leases.list per protocol spec
-          const leasesRaw = await transport.rpc("club.leases.list").catch(() => ({ leases: [] }));
-          set({ leases: normalizeLeases(leasesRaw) });
+          if (transport.mode === "live") {
+            // The live hub lists leases per account: replace only this account's rows.
+            const leasesRaw = await transport
+              .rpc("club.leases.list", { account_id: accountId })
+              .catch(() => ({ leases: [] }));
+            const fresh = normalizeLeases(leasesRaw);
+            set((st) => ({
+              leases: [...st.leases.filter((l) => l.accountId !== accountId), ...fresh],
+            }));
+          } else {
+            const leasesRaw = await transport.rpc("club.leases.list").catch(() => ({ leases: [] }));
+            set({ leases: normalizeLeases(leasesRaw) });
+          }
 
-          const revoked = res?.auto_revoked_leases ?? 0;
+          // Upstream does not report a count: derive it from the re-listed leases (revoked ones turn inactive).
+          const activeAfter = get().leases.filter((l) => l.accountId === accountId && l.active).length;
+          const revoked = res?.auto_revoked_leases ?? Math.max(0, activeBefore - activeAfter);
           pushToast(
             revoked > 0 ? "warning" : "success",
             `${accountId} gate -> ${control.toUpperCase()}`,
@@ -664,12 +747,17 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
 
         for (const t of targets) {
           try {
-            const res = (await transport.rpc("club.sessions.start", {
+            const acct = get().accounts.find((a) => a.id === t.accountId);
+            // Only ask for a model switch when one was actually picked: providers without model selection
+            // answer 501 MODEL_UNAVAILABLE to any `model`.
+            const wantsModel = Boolean(t.model) && t.model !== "default" && t.model !== acct?.defaultModel;
+            const res = await transport.rpc("club.sessions.start", {
               account_id: t.accountId,
               text,
-              model: t.model,
-            })) as { session_key?: string };
-            if (res?.session_key) started.push(res.session_key);
+              ...(wantsModel ? { model: t.model } : {}),
+            });
+            const sk = startedSessionKey(res);
+            if (sk) started.push(sk);
           } catch (err) {
             const { code, message } = extractErr(err);
             errors.push(`${t.accountId}: ${code} (${message})`);
@@ -701,6 +789,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
         try {
           await transport.rpc("agentsrc.send", {
             session_key: winnerSessionKey,
+            client_id: newClientId(),
             text: nextInstruction,
           });
           await Promise.all(
@@ -727,7 +816,7 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
       await withBusy("askAll", async () => {
         await Promise.all(
           sessionKeys.map((sk) =>
-            transport.rpc("agentsrc.send", { session_key: sk, text: question }),
+            transport.rpc("agentsrc.send", { session_key: sk, client_id: newClientId(), text: question }),
           ),
         );
         pushToast("success", `Broadcast follow-up to ${sessionKeys.length} agents`, question);
@@ -740,22 +829,29 @@ export const useFleetStore = create<FleetStoreState>((set, get) => {
 
       return withBusy(`reroute:${fromAccountId}`, async () => {
         try {
-          const res = (await transport.rpc("club.sessions.start", {
+          const res = await transport.rpc("club.sessions.start", {
             account_id: toAccountId,
             text: `[Handoff from ${fromAccountId}] ${handoffSummary}`,
-          })) as { session_key?: string };
+          });
+          const handoffKey = startedSessionKey(res);
           pushToast(
             "success",
             `Rerouted ${fromAccountId} -> ${toAccountId}`,
-            `Opened new handoff session ${res?.session_key || ""}`,
+            `Opened new handoff session ${handoffKey || ""}`,
           );
-          return res?.session_key ?? null;
+          return handoffKey;
         } catch (err) {
           const { code, message } = extractErr(err);
           pushToast("error", `Reroute failed (${code})`, message);
           return null;
         }
       });
+    },
+
+    probeLiveToctou: async (sessionKey) => {
+      const pa = get().pendingActionsBySession[sessionKey];
+      if (!pa) return;
+      await get().resolveAction(sessionKey, "deny", `${pa.cardFingerprint}-stale`);
     },
 
     simulateToctouDrift: (sessionKey) => {

@@ -75,12 +75,16 @@ function normalizeBuckets(rawAccount: UnknownRecord): QuotaBucket[] {
     const hasPct = typeof rec.percent === "number";
     const limit = asNumber(rec.limit ?? rec.max ?? rec.total, hasPct ? 100 : 100);
     const used = asNumber(rec.used, 0);
+    // Upstream `remaining` is a 0..1 fraction and `percent` is 0..100; absolute counts come from limit - used.
+    const hasCounts = typeof rec.limit === "number" && typeof rec.used === "number";
     const remaining =
       typeof rec.remaining === "number" && rec.remaining > 1
         ? rec.remaining
-        : hasPct
-          ? Math.round(rec.percent as number)
-          : Math.max(0, limit - used);
+        : hasCounts
+          ? Math.max(0, limit - used)
+          : hasPct
+            ? Math.round(((rec.percent as number) / 100) * limit)
+            : Math.max(0, limit - used);
     const windowRaw = asString(rec.window ?? rec.period ?? rec.selected, "5h").toLowerCase();
     const win: QuotaBucket["window"] =
       windowRaw.includes("month")
@@ -167,8 +171,13 @@ export function normalizeSessions(raw: unknown): SessionRef[] {
       title: asString(s.title ?? s.name ?? s.summary, sessionKey),
       model: asString(s.model, "default"),
       unreadCount: asNumber(s.unreadCount ?? s.unread_count ?? s.unread, 0),
-      updatedAt: asString(s.updatedAt ?? s.updated_at, new Date().toISOString()),
+      updatedAt: asString(
+        s.updatedAt ?? s.updated_at,
+        typeof s.rankTimeMs === "number" ? new Date(s.rankTimeMs).toISOString() : new Date().toISOString(),
+      ),
       status: s.status as SessionRef["status"],
+      pendingActionFingerprint:
+        asString(s.pendingActionFingerprint ?? s.pending_action_fingerprint, "") || undefined,
       preview: asString(s.previewText ?? s.preview ?? s.last_message ?? s.snippet, ""),
     };
   });
@@ -189,7 +198,21 @@ export function normalizeMessages(raw: unknown): SessionMessage[] {
   const list = Array.isArray(rec.messages) ? rec.messages : Array.isArray(raw) ? raw : [];
   return list.map((item, idx) => {
     const m = asRecord(item);
-    const text = asString(m.text ?? m.content ?? m.body, "");
+    // Upstream agentsrc.messages carries `blocks[]` (text / tool-call); fixtures carry flat `text`.
+    const blocks = Array.isArray(m.blocks) ? m.blocks.map(asRecord) : [];
+    const blockText = blocks
+      .filter((b) => b.type === "text")
+      .map((b) => asString(b.text, ""))
+      .filter(Boolean)
+      .join("\n");
+    const blockTools = blocks
+      .filter((b) => b.type === "tool-call")
+      .map((b) => {
+        const summary = asString(b.summary, asString(b.name, "tool"));
+        const status = asString(b.status, "");
+        return status ? `${summary} [${status}]` : summary;
+      });
+    const text = asString(m.text ?? m.content ?? m.body, "") || blockText;
     const existingOpts = Array.isArray(m.options)
       ? (m.options as Array<{ key: string; label: string }>)
       : extractTextOptions(text);
@@ -201,13 +224,20 @@ export function normalizeMessages(raw: unknown): SessionMessage[] {
           ? "tool"
           : "assistant";
     return {
-      id: asString(m.id, `msg-${idx}`),
+      id: asString(m.id ?? m.externalId ?? m.external_id, `msg-${idx}`),
       role,
       text,
-      createdAt: asString(m.createdAt ?? m.created_at ?? m.timestamp, new Date().toISOString()),
+      createdAt: asString(
+        m.createdAt ?? m.created_at ?? m.timestamp,
+        typeof m.createTimeMs === "number" ? new Date(m.createTimeMs).toISOString() : new Date().toISOString(),
+      ),
       latencyMs: typeof m.latencyMs === "number" ? m.latencyMs : undefined,
       quotaCost: typeof m.quotaCost === "string" ? m.quotaCost : undefined,
-      toolCalls: Array.isArray(m.toolCalls) ? m.toolCalls.map(String) : undefined,
+      toolCalls: Array.isArray(m.toolCalls)
+        ? m.toolCalls.map(String)
+        : blockTools.length > 0
+          ? blockTools
+          : undefined,
       options: existingOpts.length > 0 ? existingOpts : undefined,
     };
   });
@@ -236,49 +266,93 @@ export function normalizeLiveState(raw: unknown): ClubLiveState {
   };
 }
 
+function normalizeActionKind(v: unknown): PendingActionSnapshot["kind"] {
+  const k = asString(v, "command").toLowerCase();
+  if (k === "choice") return "choice";
+  if (k === "tool" || k === "tool_call") return "tool";
+  // Upstream PR #146 uses "run_command"; older fixtures use "command".
+  return "command";
+}
+
+/**
+ * Maps club.actions.read (`{action: PendingActionSnapshot | null}`, ensemble PR #146) to the cockpit's card.
+ *
+ * Upstream `auto_confirm_redline` is `{pass, reason}` where pass=true means the red-line filter is clear.
+ * The cockpit's `autoConfirmRedline` flag means "a red line was HIT" (UNSAFE badge), so it is `!pass`.
+ * Choice-card options are answered with 1-based `option:N`.
+ */
 export function normalizePendingAction(raw: unknown): PendingActionSnapshot | null {
   const rec = asRecord(raw);
   const act = asRecord(rec.action ?? (rec.card_fingerprint || rec.cardFingerprint ? rec : null));
   const fp = asString(act.cardFingerprint ?? act.card_fingerprint, "");
   if (!fp) return null;
   const rawOpts = Array.isArray(act.options) ? act.options : [];
+
+  const redlineRaw = act.autoConfirmRedline ?? act.auto_confirm_redline;
+  let redlineHit = false;
+  let redlineReason = asString(act.redlineReason ?? act.redline_reason, "");
+  if (redlineRaw && typeof redlineRaw === "object") {
+    const rv = asRecord(redlineRaw);
+    redlineHit = rv.pass === false;
+    if (redlineHit && !redlineReason) redlineReason = asString(rv.reason, "");
+  } else {
+    redlineHit = asBool(redlineRaw, false);
+  }
+
+  const summary = asString(act.summary, "");
+  const prompt = asString(act.prompt, "");
+  const rawTitle = asString(act.title, "");
+  const genericTitle = !rawTitle || /^run command$/i.test(rawTitle);
+
   return {
     sessionKey: asString(act.sessionKey ?? act.session_key, ""),
-    kind: (asString(act.kind, "command") as PendingActionSnapshot["kind"]) || "command",
-    title: asString(act.title ?? act.summary, "Pending Action"),
+    kind: normalizeActionKind(act.kind),
+    title: genericTitle ? summary || rawTitle || "Pending Action" : rawTitle,
     command: asString(act.command ?? act.tool_name, ""),
+    prompt: prompt || undefined,
+    summary: summary || undefined,
     options: rawOpts.map((o, idx) => {
-      if (typeof o === "string") return { id: `option:${idx}`, label: o };
+      if (typeof o === "string") return { id: `option:${idx + 1}`, label: o };
       const ro = asRecord(o);
       return {
-        id: asString(ro.id, `option:${idx}`),
+        id: asString(ro.id, `option:${idx + 1}`),
         label: asString(ro.label ?? ro.text, `Option ${idx + 1}`),
       };
     }),
     cardFingerprint: fp,
     safeEligible: asBool(act.safeEligible ?? act.safe_eligible, false),
     safeReason: asString(act.safeReason ?? act.safe_reason, ""),
-    autoConfirmRedline: asBool(act.autoConfirmRedline ?? act.auto_confirm_redline, false),
-    redlineReason: asString(act.redlineReason ?? act.redline_reason, "") || undefined,
+    autoConfirmRedline: redlineHit,
+    redlineReason: redlineReason || undefined,
     createdAt: asString(act.createdAt ?? act.created_at, new Date().toISOString()),
   };
 }
 
+/**
+ * club.leases.list. Upstream FollowLease is camelCase `{leaseId, usedTurns, status: "active" | "revoked" | ...,
+ * createdAt/expiresAt (ms), revokeReason}`; fixtures use `{id, turnsUsed, active, ttlMinutes}`.
+ */
 export function normalizeLeases(raw: unknown): FollowLease[] {
   const rec = asRecord(raw);
   const list = Array.isArray(rec.leases) ? rec.leases : Array.isArray(raw) ? raw : [];
   return list.map((item, idx) => {
     const l = asRecord(item);
+    const createdMs = asNumber(l.createdAt, 0);
+    const expiresMs = asNumber(l.expiresAt, 0);
+    const ttlFromMs = createdMs && expiresMs ? Math.round((expiresMs - createdMs) / 60_000) : 0;
+    const status = asString(l.status, "");
+    const active = status ? status === "active" : asBool(l.active, true);
     return {
-      id: asString(l.id ?? l.lease_id, `lease-${idx}`),
+      id: asString(l.id ?? l.leaseId ?? l.lease_id, `lease-${idx}`),
       sessionKey: asString(l.sessionKey ?? l.session_key, ""),
       accountId: asString(l.accountId ?? l.account_id, ""),
-      turnsUsed: asNumber(l.turnsUsed ?? l.turns_used, 0),
+      turnsUsed: asNumber(l.turnsUsed ?? l.usedTurns ?? l.turns_used, 0),
       maxTurns: asNumber(l.maxTurns ?? l.max_turns, 10),
-      ttlMinutes: asNumber(l.ttlMinutes ?? l.ttl_minutes ?? l.ttl, 360),
+      ttlMinutes: asNumber(l.ttlMinutes ?? l.ttl_minutes ?? l.ttl, ttlFromMs || 360),
       allowBackground: asBool(l.allowBackground ?? l.allow_background, true),
-      expiresAt: asString(l.expiresAt ?? l.expires_at, new Date().toISOString()),
-      active: asBool(l.active, true),
+      expiresAt: expiresMs ? new Date(expiresMs).toISOString() : asString(l.expiresAt ?? l.expires_at, new Date().toISOString()),
+      active,
+      revokeReason: asString(l.revokeReason ?? l.revoke_reason, "") || undefined,
     };
   });
 }

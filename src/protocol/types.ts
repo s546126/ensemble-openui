@@ -50,6 +50,8 @@ export interface SessionRef {
   updatedAt: string;
   status?: "idle" | "running" | "waiting" | "done";
   preview?: string;
+  /** Upstream Ref `pending_action_fingerprint` while a card is pending (live hub only). */
+  pendingActionFingerprint?: string;
 }
 
 export interface SessionMessage {
@@ -68,10 +70,16 @@ export interface PendingActionSnapshot {
   kind: "command" | "tool" | "choice";
   title: string;
   command: string;
+  /** Choice-card question (upstream `prompt`). */
+  prompt?: string;
+  /** Upstream one-line card summary. */
+  summary?: string;
+  /** Answer ids: "option:N", 1-based, as club.actions.resolve expects. */
   options: Array<{ id: string; label: string }>;
   cardFingerprint: string;
   safeEligible: boolean;
   safeReason: string;
+  /** true when an auto-confirm red line was HIT (upstream `auto_confirm_redline.pass === false`). */
   autoConfirmRedline: boolean;
   redlineReason?: string;
   createdAt: string;
@@ -87,6 +95,8 @@ export interface FollowLease {
   allowBackground: boolean;
   expiresAt: string;
   active: boolean;
+  /** Upstream revokeReason, e.g. "control_read" when a gate downgrade auto-revoked the lease. */
+  revokeReason?: string;
 }
 
 export interface LiveSessionState {
